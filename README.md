@@ -48,3 +48,5 @@ python pdf-literature-parser/scripts/verify.py --pdf paper.pdf --document out/pa
 ## 许可
 
 代码与文档以 MIT 许可发布；合成案例与真值同样可自由复用。
+
+> 平台技能导入：仓库另含 `.claude/skills/pdf-literature-parser/`，与 `pdf-literature-parser/` 内容一致，供 Playground 的技能导入入口使用（该入口按 `.claude/skills/*/SKILL.md` 查找）。

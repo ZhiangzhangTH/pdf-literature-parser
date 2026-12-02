@@ -1,0 +1,5 @@
+# Tested on Python 3.11.9 / Windows 11 (2026-12); see SKILL.md 4.1
+pymupdf>=1.24.2
+# optional: offline OCR for scanned PDFs (bundled models, no network at run time)
+rapidocr-onnxruntime>=1.4.4
+onnxruntime>=1.17

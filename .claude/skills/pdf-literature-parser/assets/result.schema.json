@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "pdf-literature-parser result.json",
+  "type": "object",
+  "required": ["case_id", "status", "main_result", "sources", "quality", "uncertainties"],
+  "properties": {
+    "case_id": {"type": "string", "description": "取自 case.json 的 case_id/id，或 --case-id"},
+    "status": {"enum": ["success", "partial", "failed"]},
+    "task": {"type": "string"},
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"type": "string"},
+        "pages": {"type": "integer"}
+      }
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "answer", "evidence"],
+        "properties": {
+          "question": {"type": "string"},
+          "answer": {"type": "string"},
+          "uncertainty": {"type": "string"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["quote", "verified"],
+              "properties": {
+                "quote": {"type": "string"},
+                "source_id": {"type": "string"},
+                "page": {"type": "integer"},
+                "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                "kind": {"type": "string"},
+                "verified": {"type": "boolean", "description": "引文是否在解析结果中逐字命中"},
+                "note": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "main_result": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "authors": {"type": "array", "items": {"type": "string"}},
+        "sections": {"type": "array"},
+        "tables": {"type": "array"},
+        "logical_tables": {"type": "array"},
+        "equations": {"type": "array"},
+        "references": {"type": "array"},
+        "figures": {"type": "array"},
+        "running_heads": {"type": "array"},
+        "blocks": {"type": "array"},
+        "markdown": {"type": "string"}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "required": ["pages", "order_violations"],
+      "properties": {
+        "pages": {"type": "integer"},
+        "digital_chars": {"type": "integer"},
+        "extracted_chars": {"type": "integer"},
+        "char_coverage": {"type": ["number", "null"], "description": "整篇 OCR 时为 null"},
+        "running_heads_removed": {"type": "integer"},
+        "order_violations": {"type": "integer"},
+        "tables": {"type": "integer"},
+        "table_cells": {"type": "integer"},
+        "merged_cells": {"type": "integer"},
+        "equations": {"type": "integer"},
+        "references": {"type": "integer"},
+        "ocr_pages": {"type": "integer"},
+        "pages_without_text": {"type": "array", "items": {"type": "integer"}},
+        "glyph_report": {"type": "object"},
+        "column_layouts": {"type": "array"}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "每个 block 与表格的锚点，用于逐条回查",
+      "items": {
+        "type": "object",
+        "required": ["id", "page", "bbox"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^p\\d+-(b|t)\\d+$"},
+          "page": {"type": "integer", "minimum": 1},
+          "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+          "kind": {"type": "string"},
+          "section": {"type": "string"}
+        }
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string"}},
+    "artifacts": {"type": "object"},
+    "runtime_seconds": {"type": "number"}
+  }
+}
