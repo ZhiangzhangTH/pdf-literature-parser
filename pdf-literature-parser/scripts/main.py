@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True  # keep the skill directory free of __pycache__
 import argparse
 import json
 import os
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -106,6 +107,24 @@ def partial_result(out: Path, case_id: str) -> None:
     safe_write(out, payload)
 
 
+def resolve_work_dir(work_dir: Path, out_dir: Path, notes: list[str]) -> Path:
+    """Return the first work directory that can actually be created.
+
+    The harness layout uses /app/work; outside the container that path does not
+    exist and mkdir fails, so fall back to the output directory and then to the
+    system temp directory instead of aborting the run.
+    """
+    for cand in (work_dir, out_dir / ".work", Path(tempfile.gettempdir()) / "pdf-literature-parser-work"):
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            if cand != work_dir:
+                notes.append(f"work directory {work_dir} is not writable; using {cand}")
+            return cand
+        except Exception:
+            continue
+    return work_dir
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input", default="/input")
@@ -135,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     case_arg = input_dir / "case.json"
+    work_dir = resolve_work_dir(work_dir, out_dir, notes)
     parse_dir = work_dir / "parse"
     cmd = ["--input", str(pdf), "--out", str(parse_dir)]
     if case_arg.exists():
