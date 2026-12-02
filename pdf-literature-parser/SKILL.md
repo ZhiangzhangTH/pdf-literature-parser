@@ -23,7 +23,9 @@ python /skills/weekly-skill/scripts/main.py
 | `scripts/pdfdoc/`（8 个模块） | 库 | 行级版面、表格网格、公式、符号、OCR、编排 | 必需 |
 | `scripts/verify.py` | 脚本 | bbox 回读比对、原句定位 | 必需（自检） |
 | `scripts/find_evidence.py` | 脚本 | 按问题检索证据段落（BM25） | 问答时必需 |
-| `scripts/compose_result.py` | 脚本 | 按 case.json 组装 result.json | 交互式任务必需 |
+| `scripts/compose_result.py` | 脚本 | 组装 result.json：契约字段、证据闸门、给 Agent 的 brief | 必需 |
+| `scripts/contract.py` | 脚本 | 运行时读 `output_contract`，按字段名语义路由到抽取器，未知字段走关键词兜底并标注置信度 | 必需 |
+| `tests/run_all.py` | 测试 | 负例回归：加密件、空白页、缺文件、未知契约、预算截断 | 可选（自检） |
 | `scripts/render_overlay.py` | 脚本 | 版面与阅读顺序示意 PNG | 可选（复核） |
 | `scripts/pdfdoc/symbols.py` 中的 `LIGATURES`/`SYMBOL_ASCII` | 词表 | 连字展开表与 Adobe Symbol 字符映射表 | 必需（内置） |
 | `assets/answers-template.json` | 模板 | 问答输入模板（占位符，无答案） | 问答时使用 |
@@ -31,8 +33,9 @@ python /skills/weekly-skill/scripts/main.py
 | `requirements.txt` | 配置 | 依赖与实测版本 | 必需 |
 | `references/layout-rules.md` | 说明 | 版面阈值与失败模式（复现/调参） | 可选 |
 | `references/output-schema.md` | 说明 | document.json 全字段含义 | 可选 |
+| `logs/agent-session-log.md` | 日志 | 本次开发会话的真实记录：阶段、报错与修复 | 说明用 |
 
-包内不含任何论文原文、案例答案或运行结果；所有输出在运行时生成。共 20 个文本文件、139 KB：文件数来自解析器的模块化拆分（版面、表格、公式、OCR 各自独立，便于逐模块复核与替换），不是重复资源；最大单文件 24 KB，低于 30 KB 的入口脚本说明阈值。
+包内不含任何论文原文、案例答案或运行结果；所有输出在运行时生成。共 24 个文本文件、177 KB：文件数来自解析器的模块化拆分（版面、表格、公式、OCR 各自独立，便于逐模块复核与替换），不是重复资源；最大单文件 24 KB，低于 30 KB 的入口脚本说明阈值。
 
 ## 1. 何时使用，何时不用
 
@@ -67,7 +70,7 @@ python /skills/weekly-skill/scripts/main.py
 python /skills/weekly-skill/scripts/main.py
 ```
 
-自动完成"发现输入 → 解析 → 校验 → 组装"，等价于下面三步；参数可覆盖：`--input/--output/--work/--pdf/--ocr/--pages/--overlay`。若 `/app/work/answers.json` 存在会一并合入 `answers`。
+自动完成"发现输入 → 解析 → 校验 → 组装"，等价于下面三步；参数可覆盖：`--input/--output/--work/--pdf/--ocr/--pages/--overlay/--budget-s`。若 `/app/work/answers.json` 存在会一并合入 `answers`。
 
 需要手工控制时用三条命令（解析产物与最终结果分开放，沙箱只认 `/app/output/result.json`）：
 
@@ -136,6 +139,8 @@ python "$SKILL_DIR/scripts/compose_result.py" \
 |-|-|
 | 解析一份 PDF | `parse_pdf.py --input X.pdf --out DIR` |
 | 强制/禁用 OCR | `--ocr force` / `--ocr never` |
+| 限时预算 | `--budget-s 900`：按 3 s/数字页、12 s/OCR 页估算，超预算自动截页并写入 `uncertainties` |
+| 只填契约字段 | `contract.py --parse out/ --case case.json` |
 | 版面示意图 | `--overlay` |
 | 关闭 Markdown 锚点 | `--no-anchors` |
 | 句子级回查 | `verify.py --pdf X.pdf --quote "原句"` |
@@ -179,7 +184,11 @@ PYTHONPATH=./pydeps python "$SKILL_DIR/scripts/parse_pdf.py" --input paper.pdf -
 | `main_result` | `title, authors, sections, tables, logical_tables, equations, references, figures, running_heads, blocks, markdown` |
 | `sources[]` | 每个 block/表格的 `id/page/bbox/kind`，供逐条回查 |
 | `quality` | 覆盖率、阅读顺序违例、表数/单元格数、合并单元格数、公式数、参考文献数、OCR 页、字形报告 |
-| `uncertainties[]` | 未报告、无法判断、材料冲突、OCR 低置信、表格未还原等，逐条写明页号 |
+| `uncertainties[]` | 未报告、无法判断、材料冲突、OCR 低置信、表格未还原、契约字段兜底等，逐条写明页号 |
+| `contract{}` | 按 `case.json` 的 `output_contract` 逐字段填出的结果，未解析到的字段为 `null` 而不编造 |
+| `contract_provenance{}` | 每个契约字段的置信度（high/medium/low/none）、来源策略与对应 block/表格 id |
+| `answers[].evidence_gate` | `verified` / `partly-verified` / `unverified`：引文是否逐字回读到原文 |
+| `brief` | 给 Agent 的压缩摘要（章节骨架、图表清单、首段），细节用 `find_evidence.py` 按需取 |
 
 `document.json` 中每个 block：
 
@@ -293,7 +302,7 @@ python "$SKILL_DIR/scripts/compose_result.py" --parse out/demo --answers answers
 2. 打包前删除 `__pycache__`、`.pytest_cache`、`*.pyc`；本包脚本已设置 `sys.dont_write_bytecode = True`，运行后不会再生成这些文件；
 3. `SKILL.md` 必须位于压缩包内技能目录的根，且文件首字节即 `---`（无 BOM），frontmatter 只含 `name`、`description` 两个键；
 4. 示例与截图放进文档正文，不要以独立文件形式随包提交；
-5. 压缩包解压后应只有 20 个文本文件、约 139 KB。
+5. 压缩包解压后应只有 21 个文本文件（含 GITHUB_URL.txt）、约 140 KB。
 
 自检命令（在仓库根执行，不随包分发）：
 

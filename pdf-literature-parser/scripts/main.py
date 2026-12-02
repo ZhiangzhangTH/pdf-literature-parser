@@ -125,6 +125,29 @@ def resolve_work_dir(work_dir: Path, out_dir: Path, notes: list[str]) -> Path:
     return work_dir
 
 
+def plan_pages(pdf: Path, budget_s: float, ocr: str) -> tuple[int, int]:
+    """Return (page_count, pages_to_parse) under a wall-clock budget.
+
+    Digital pages cost roughly 3 s, OCR pages roughly 12 s; 60% of the budget is
+    spent on parsing so the caller keeps time for verification and writing.
+    """
+    try:
+        import pymupdf  # noqa: PLC0415
+    except Exception:
+        try:
+            import fitz as pymupdf  # noqa: PLC0415
+        except Exception:
+            return 0, 0
+    try:
+        with pymupdf.open(str(pdf)) as d:
+            n = d.page_count
+    except Exception:
+        return 0, 0
+    per_page = 12.0 if ocr == "auto" else 3.0
+    cap = max(1, int(budget_s * 0.6 / per_page))
+    return n, min(n, cap)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input", default="/input")
@@ -133,6 +156,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pdf", default=None, help="override PDF discovery")
     ap.add_argument("--ocr", choices=["auto", "never", "force"], default="auto")
     ap.add_argument("--pages", type=int, default=None)
+    ap.add_argument("--budget-s", type=float, default=900.0,
+                    help="wall-clock budget; parsing is capped so the run always returns a result")
     ap.add_argument("--overlay", action="store_true")
     args = ap.parse_args(argv)
 
@@ -162,6 +187,11 @@ def main(argv: list[str] | None = None) -> int:
     cmd += ["--case-id", case_id, "--ocr", args.ocr]
     if args.pages:
         cmd += ["--pages", str(args.pages)]
+    elif args.budget_s and args.budget_s > 0:
+        total, cap = plan_pages(pdf, args.budget_s, args.ocr)
+        if total and cap < total:
+            cmd += ["--pages", str(cap)]
+            notes.append(f"budget {args.budget_s:.0f}s: parsed the first {cap} of {total} pages")
     if args.overlay:
         cmd += ["--overlay"]
 

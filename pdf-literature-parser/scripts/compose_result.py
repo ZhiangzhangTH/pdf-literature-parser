@@ -24,10 +24,58 @@ sys.dont_write_bytecode = True  # keep the skill directory free of __pycache__ (
 import unicodedata
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import contract  # noqa: E402
+
 
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s or "").lower().replace("\u00ad", "-")
     return re.sub(r"\s+", " ", re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", s)).strip()
+
+
+def tokens_of(s: str) -> list[str]:
+    return [t for t in norm(s).split() if len(t) > 1]
+
+
+def make_brief(doc: dict, limit_blocks: int = 12) -> str:
+    """Compact markdown for the agent's context: skeleton first, details on demand.
+
+    The full document stays in document.json / main_result; this brief is what an
+    agent can afford to read when a single response is capped at 16k tokens.
+    """
+    meta = doc.get("metadata") or {}
+    lines = [f"# {meta.get('title') or 'Untitled'}"]
+    authors = [a.get("name") for a in meta.get("authors", []) if a.get("name")]
+    if authors:
+        lines.append("authors: " + ", ".join(authors[:6]))
+    q = doc.get("quality") or {}
+    lines.append(f"pages={q.get('pages', doc.get('input', {}).get('pages'))} "
+                 f"blocks={len(doc.get('blocks', []))} tables={len(doc.get('tables', []))} "
+                 f"equations={len(doc.get('equations', []))} references={len(doc.get('references', []))}")
+    secs = doc.get("sections", [])
+    if secs:
+        lines.append("\n## Sections")
+        for s in secs[:20]:
+            lines.append(f"- p{s.get('page')} {'#' * int(s.get('level') or 1)} {s.get('title', '')}")
+    tabs = doc.get("tables", [])
+    if tabs:
+        lines.append("\n## Tables")
+        for t in tabs[:10]:
+            cap = (t.get("caption") or "").strip().replace("\n", " ")[:100]
+            rows = t.get("rows") or []
+            lines.append(f"- p{t.get('page')} {cap or '(no caption)'} rows={len(rows)}")
+    figs = doc.get("figures", [])
+    if figs:
+        lines.append("\n## Figures")
+        for f in figs[:8]:
+            lines.append(f"- p{f.get('page')} {(f.get('caption') or '').strip()[:100]}")
+    blocks = [b for b in doc.get("blocks", []) if (b.get("text") or "").strip()]
+    if blocks:
+        lines.append("\n## First blocks")
+        for b in blocks[:limit_blocks]:
+            lines.append(f"- [{b.get('id')} p{b.get('page')}] {b.get('text', '').strip()[:180]}")
+    lines.append("\n(细节用 find_evidence.py --query 按需取，不要整篇读 document.json)")
+    return "\n".join(lines)
 
 
 def locate(quote: str, blocks: list[dict], tables: list[dict]) -> dict | None:
@@ -43,6 +91,36 @@ def locate(quote: str, blocks: list[dict], tables: list[dict]) -> dict | None:
     return None
 
 
+def gate_evidence(quote: str, blocks: list[dict], tables: list[dict]) -> dict:
+    """Locate a quote, with fallbacks, and report how it was resolved.
+
+    Strategy order: verbatim in a block -> verbatim in a table cell -> token
+    overlap >= 0.7 against one block (marked fuzzy) -> unresolved.  A fuzzy hit
+    is never reported as verified, so a paraphrase cannot pass as a quotation.
+    """
+    exact = locate(quote, blocks, tables)
+    if exact:
+        return {**exact, "verified": True, "match": "exact"}
+    q = set(tokens_of(quote))
+    if not q:
+        return {"verified": False, "match": "empty", "note": "empty quote"}
+    best, best_score = None, 0.0
+    for b in blocks:
+        bt = set(tokens_of(b.get("text", "")))
+        if not bt:
+            continue
+        score = len(q & bt) / len(q)
+        if score > best_score:
+            best, best_score = b, score
+    if best is not None and best_score >= 0.7:
+        return {"source_id": best["id"], "page": best["page"], "bbox": best["bbox"],
+                "kind": best["type"], "verified": False, "match": "fuzzy",
+                "score": round(best_score, 2),
+                "note": "quote is a paraphrase, not a verbatim span"}
+    return {"verified": False, "match": "unresolved",
+            "note": "quote not found in the parsed text; answer left unverified"}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--parse", required=True, help="directory written by parse_pdf.py")
@@ -54,6 +132,9 @@ def main(argv=None) -> int:
 
     parse_dir = Path(args.parse)
     doc = json.loads((parse_dir / "document.json").read_text(encoding="utf-8"))
+    md_path = parse_dir / "document.md"
+    if md_path.exists() and not doc.get("markdown"):
+        doc["markdown"] = md_path.read_text(encoding="utf-8")
     case = {}
     if args.case and Path(args.case).exists():
         case = json.loads(Path(args.case).read_text(encoding="utf-8-sig"))
@@ -65,21 +146,28 @@ def main(argv=None) -> int:
         if isinstance(answers_in, dict):
             answers_in = answers_in.get("answers", [])
 
-    answers, unresolved = [], []
+    answers, unresolved, fuzzy = [], [], []
     for a in answers_in:
         ev = []
         for e in a.get("evidence", []):
-            loc = locate(e.get("quote", ""), doc["blocks"], doc["tables"])
-            if loc:
-                ev.append({**e, **loc, "verified": True})
-            else:
-                ev.append({**e, "verified": False, "note": "quote not found verbatim in the parsed text"})
+            g = gate_evidence(e.get("quote", ""), doc["blocks"], doc["tables"])
+            if g.get("match") == "fuzzy":
+                fuzzy.append(e.get("quote", "")[:60])
+            if not g.get("verified"):
                 unresolved.append(e.get("quote", "")[:80])
+            ev.append({**e, **g})
+        if ev and all(x.get("verified") for x in ev):
+            gate = "verified"
+        elif any(x.get("verified") for x in ev):
+            gate = "partly-verified"
+        else:
+            gate = "unverified"
         answers.append(
             {
                 "question": a.get("question", ""),
                 "answer": a.get("answer", ""),
                 "evidence": ev,
+                "evidence_gate": gate,
                 "uncertainty": a.get("uncertainty", ""),
             }
         )
@@ -94,7 +182,9 @@ def main(argv=None) -> int:
 
     uncertainties = list(doc.get("uncertainties", []))
     if unresolved:
-        uncertainties.append(f"{len(unresolved)} answer quotes could not be located verbatim; see evidence[].verified")
+        uncertainties.append(f"{len(unresolved)} answer quote(s) could not be located verbatim; see evidence[].match")
+    if fuzzy:
+        uncertainties.append(f"{len(fuzzy)} answer quote(s) matched only as paraphrase (0.7 token overlap), marked verified=false")
 
     result = {
         "case_id": case_id,
@@ -130,10 +220,21 @@ def main(argv=None) -> int:
         "runtime_seconds": doc.get("runtime_seconds"),
     }
 
+    result["brief"] = make_brief(doc)
+    filled, contract_prov, contract_notes = contract.fill_contract(case, doc)
+    uncertainties = uncertainties + contract_notes
+    result["uncertainties"] = uncertainties
+    result["contract"] = filled
+    result["contract_provenance"] = contract_prov
+    for k, v in filled.items():  # contract fields are also exposed at top level
+        if k not in contract.RESERVED and k not in result:
+            result[k] = v
+
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"wrote {out} · status={result['status']} · answers={len(answers)} · sources={len(sources)}")
+    print(f"wrote {out} · status={result['status']} · answers={len(answers)} · "
+          f"sources={len(sources)} · contract={len(filled)}")
     return 0 if result["status"] != "failed" else 1
 
 
