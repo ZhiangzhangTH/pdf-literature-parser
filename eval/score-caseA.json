@@ -1,0 +1,54 @@
+{
+  "case": "stress-2col",
+  "rows": [
+    {
+      "method": "skill",
+      "seq_f1": 0.9902,
+      "para_recall": 1.0,
+      "sent_recall": 1.0,
+      "order_tau": 1.0,
+      "ngram5_recall": 0.9939,
+      "splice_rate": 0.0,
+      "head_leak": 0,
+      "chars": 4207
+    },
+    {
+      "method": "pdftotext_raw",
+      "seq_f1": 0.631,
+      "para_recall": 0.5,
+      "sent_recall": 0.6176,
+      "order_tau": 1.0,
+      "ngram5_recall": 0.7742,
+      "splice_rate": 0.3824,
+      "head_leak": 3,
+      "chars": 5701
+    },
+    {
+      "method": "pdftotext_layout",
+      "seq_f1": 0.631,
+      "para_recall": 0.5,
+      "sent_recall": 0.6176,
+      "order_tau": 1.0,
+      "ngram5_recall": 0.7865,
+      "splice_rate": 0.3824,
+      "head_leak": 3,
+      "chars": 7844
+    },
+    {
+      "method": "pymupdf_text",
+      "seq_f1": 0.631,
+      "para_recall": 0.5,
+      "sent_recall": 0.6176,
+      "order_tau": 1.0,
+      "ngram5_recall": 0.7742,
+      "splice_rate": 0.3824,
+      "head_leak": 0,
+      "chars": 5703
+    }
+  ],
+  "table": {
+    "cell_acc": 1.0,
+    "table_id": "p2-t1",
+    "headers_ok": true
+  }
+}

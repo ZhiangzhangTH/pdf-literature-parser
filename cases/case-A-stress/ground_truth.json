@@ -1,0 +1,287 @@
+{
+  "case_id": "stress-2col",
+  "source": "synthetic",
+  "paragraphs": [
+    {
+      "id": "Abstract",
+      "section": "Abstract",
+      "text": "Extracting text from two-column scientific PDFs is error-prone because the content stream rarely follows the visual order. We present a controlled stress document that combines running heads, a two-column body, displayed equations, multi-level table headers and cross-page continuation. The document is generated programmatically, so every word and every cell has an exact reference sequence. We use it to measure column splicing, dropped lines and table structure loss in extraction pipelines.",
+      "role": "abstract"
+    },
+    {
+      "id": "P1",
+      "section": "1. Introduction",
+      "text": "Scientific articles are routinely typeset in two columns, yet the order in which glyphs are stored inside the file often differs from the order in which a reader consumes them. A parser that concatenates text objects in storage order therefore interleaves the left and right columns and produces sentences that no author wrote. The damage is silent: the output remains fluent at the line level while the argument becomes incoherent.",
+      "role": "body"
+    },
+    {
+      "id": "P2",
+      "section": "1. Introduction",
+      "text": "Prior work addresses the problem with learned layout models or with geometric heuristics. Learned models generalise well but are expensive to run and hard to audit. Geometric heuristics are transparent but fragile when columns touch the gutter, when a wide table interrupts the flow, or when a paragraph continues on the following page.",
+      "role": "body"
+    },
+    {
+      "id": "P3",
+      "section": "1. Introduction",
+      "text": "This document isolates those conditions. Section 2 describes the generator and the reading order model. Section 3 reports the measured behaviour of a baseline extractor and of a layout-aware parser. Section 4 concludes.",
+      "role": "body"
+    },
+    {
+      "id": "P4",
+      "section": "1. Introduction",
+      "text": "A second source of error is structural. Headings, captions and footnotes are typographically distinct but semantically bound to the text around them, and a parser that emits a flat string loses the binding. Table headers that span two rows are especially vulnerable: the merged cell disappears and the remaining labels lose their meaning.",
+      "role": "body"
+    },
+    {
+      "id": "P5",
+      "section": "1. Introduction",
+      "text": "We therefore score four properties separately: character fidelity, reading order, table structure and evidence traceability. Each property is measured against the generator's own record rather than against a human annotation, which removes annotator variance from the comparison.",
+      "role": "body"
+    },
+    {
+      "id": "P6",
+      "section": "2. Method",
+      "text": "The generator lays out text with an explicit column model: two frames of equal width, a gutter of twenty points, and a band structure in which full-width elements interrupt the columns. Text is written line by line across the frames so that the storage order alternates between columns, which is the failure mode we wish to expose.",
+      "role": "body"
+    },
+    {
+      "id": "P7",
+      "section": "2. Method",
+      "text": "Ground truth is recorded at generation time. For every paragraph we store the exact string, its section and its intended ordinal position; for every table we store the logical grid, including which cells span rows or columns.",
+      "role": "body"
+    },
+    {
+      "id": "P8",
+      "section": "2. Method",
+      "text": "The parser reconstructs order with a banded XY-cut. Full-width blocks cut the page into horizontal bands; inside a band, blocks are assigned to columns by the position of the gutter and read top to bottom, left to right. Running heads are removed before ordering because they repeat on every page and would otherwise open each page's flow.",
+      "role": "body"
+    },
+    {
+      "id": "P9",
+      "section": "2. Method",
+      "text": "Table structure is rebuilt from cell rectangles. Column and row boundaries are clustered from the rectangles themselves, so a cell that spans two header columns keeps its span instead of being split into an empty neighbour.",
+      "role": "body"
+    },
+    {
+      "id": "P10",
+      "section": "2. Method",
+      "text": "Formulae are treated as structural elements. Superscripts and subscripts are recovered from the baseline shift and font size of each span, and a right-aligned equation number is detached from the expression so that the two can be cited separately.",
+      "role": "body"
+    },
+    {
+      "id": "TC1",
+      "section": "2. Method",
+      "text": "Table 1: Benchmark statistics and results for the three evaluation sets.",
+      "role": "caption"
+    },
+    {
+      "id": "P12",
+      "section": "2. Method",
+      "text": "The results in Table 1 are reproduced by the reference script. Differences below one point are within the tolerance of the generator's rounding, and the third dataset is deliberately smaller so that variance dominates.",
+      "role": "body"
+    },
+    {
+      "id": "TC2",
+      "section": "2. Method",
+      "text": "Table 2: Ablation of the reading-order model across two pages.",
+      "role": "caption"
+    },
+    {
+      "id": "P14",
+      "section": "3. Results",
+      "text": "Reading order is recovered without column splicing on all three pages. The full-width table interrupts the columns correctly, and the two-row header keeps its spans. The continuation on page 3 is linked to the table that started on page 2.",
+      "role": "body"
+    },
+    {
+      "id": "P15",
+      "section": "4. Conclusion",
+      "text": "A transparent geometric model, scored against a generator, exposes exactly the failures that matter for literature parsing: spliced columns, absorbed tables and lost spans.",
+      "role": "body"
+    }
+  ],
+  "headings": [
+    {
+      "level": 1,
+      "text": "Abstract",
+      "page": 1
+    },
+    {
+      "level": 1,
+      "text": "1. Introduction",
+      "page": 1
+    },
+    {
+      "level": 1,
+      "text": "2. Method",
+      "page": 2
+    },
+    {
+      "level": 2,
+      "text": "2.1 Document generator",
+      "page": 2
+    },
+    {
+      "level": 2,
+      "text": "2.2 Reading-order model",
+      "page": 2
+    },
+    {
+      "level": 1,
+      "text": "3. Results",
+      "page": 3
+    },
+    {
+      "level": 1,
+      "text": "4. Conclusion",
+      "page": 3
+    },
+    {
+      "level": 1,
+      "text": "References",
+      "page": 3
+    }
+  ],
+  "tables": [
+    {
+      "id": "T1",
+      "caption": "Table 1: Benchmark statistics and results for the three evaluation sets.",
+      "page": 2,
+      "n_rows": 5,
+      "n_cols": 5,
+      "spans": [
+        {
+          "r": 0,
+          "c": 0,
+          "rowspan": 2,
+          "colspan": 1
+        },
+        {
+          "r": 0,
+          "c": 1,
+          "rowspan": 1,
+          "colspan": 2
+        },
+        {
+          "r": 0,
+          "c": 3,
+          "rowspan": 1,
+          "colspan": 2
+        }
+      ],
+      "grid": [
+        [
+          "Dataset",
+          "Size",
+          "",
+          "Result",
+          ""
+        ],
+        [
+          "",
+          "train",
+          "test",
+          "F1",
+          "EM"
+        ],
+        [
+          "Layout-A",
+          "1,204",
+          "301",
+          "0.912",
+          "0.874"
+        ],
+        [
+          "Layout-B",
+          "2,318",
+          "512",
+          "0.897",
+          "0.861"
+        ],
+        [
+          "Layout-C",
+          "884",
+          "220",
+          "0.934",
+          "0.902"
+        ]
+      ]
+    },
+    {
+      "id": "T2a",
+      "caption": "Table 2: Ablation of the reading-order model across two pages.",
+      "page": 2,
+      "n_rows": 2,
+      "n_cols": 4,
+      "spans": [],
+      "grid": [
+        [
+          "Variant",
+          "Order",
+          "Table",
+          "Score"
+        ],
+        [
+          "baseline",
+          "stream",
+          "none",
+          "0.41"
+        ]
+      ],
+      "continued": true
+    },
+    {
+      "id": "T2b",
+      "caption": "",
+      "page": 3,
+      "n_rows": 3,
+      "n_cols": 4,
+      "spans": [],
+      "grid": [
+        [
+          "Variant",
+          "Order",
+          "Table",
+          "Score"
+        ],
+        [
+          "+columns",
+          "xy-cut",
+          "none",
+          "0.78"
+        ],
+        [
+          "+tables",
+          "xy-cut",
+          "grid",
+          "0.89"
+        ],
+        [
+          "+anchors",
+          "xy-cut",
+          "grid",
+          "0.93"
+        ]
+      ],
+      "continued": true
+    }
+  ],
+  "references": [
+    "[1] A. Parser and B. Column, “Layout-aware extraction of two-column articles,” J. Doc. Eng., vol. 12, no. 3, pp. 1–9, 2024.",
+    "[2] C. Hu, “Table structure recovery from cell rectangles,” in Proc. ICDAR, 2025, pp. 44–52.",
+    "[3] D. Anchor, “Evidence traceability for machine reading,” arXiv:2601.01234, 2026.",
+    "[4] E. Gutter, “Reading order without learning,” ACM TOIMS, vol. 8, pp. 101–118, 2023."
+  ],
+  "running_heads": [
+    "Journal of Reproducible Parsing 12 (2026) 1–9"
+  ],
+  "footnotes": [
+    "* Corresponding author. E-mail: ada@example.edu."
+  ],
+  "equations": [
+    {
+      "number": "1",
+      "text": "E = αx^{2} + β_{i}",
+      "page": 1
+    }
+  ]
+}

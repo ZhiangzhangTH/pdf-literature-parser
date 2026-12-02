@@ -1,0 +1,16 @@
+# 缓存与运行产物
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+out/
+work/
+*.tmp
+
+# 第三方论文原文与渲染图不随仓库分发
+cases/**/*.pdf
+cases/**/overlay/
+*.log
+
+# 本地依赖目录
+pydeps/
