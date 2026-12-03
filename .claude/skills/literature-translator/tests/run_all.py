@@ -140,9 +140,46 @@ def case_empty(tmp: Path) -> list:
     ]
 
 
+def make_twocol(path: Path) -> None:
+    import pymupdf as fitz
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    left = "\n\n".join([
+        "1 Introduction Left column paragraph one with enough text to read.",
+        "2 Method Left column paragraph two continues the discussion.",
+        "3 Experiments Left column paragraph three ends the left column."])
+    right = "\n\n".join([
+        "4 Results Right column paragraph one starts the right column.",
+        "5 Discussion Right column paragraph two continues.",
+        "6 Conclusion Right column paragraph three finishes."])
+    page.insert_textbox(fitz.Rect(40, 60, 300, 750), left, fontsize=10)
+    page.insert_textbox(fitz.Rect(320, 60, 580, 750), right, fontsize=10)
+    doc.save(str(path))
+    doc.close()
+
+
+def case_twocol(tmp: Path) -> list:
+    inp = tmp / "twocol_in"
+    inp.mkdir(parents=True)
+    make_twocol(inp / "paper.pdf")
+    (inp / "case.json").write_text(json.dumps({"case_id": "twocol", "task": "translate"}), encoding="utf-8")
+    out = tmp / "twocol_out"
+    r = run(inp, out)
+    srcs = " | ".join(s["src"] for s in r.get("translation", []))
+    l1 = srcs.find("Left column paragraph one")
+    l3 = srcs.find("Left column paragraph three")
+    r1 = srcs.find("Right column paragraph one")
+    return [
+        ("twocol: segments found", len(r.get("translation", [])) >= 3, f"segs={len(r.get('translation', []))}"),
+        ("twocol: left precedes right", -1 < l1 < r1, f"l1={l1} r1={r1}"),
+        ("twocol: no interleaving (left column complete first)", -1 < l3 < r1, f"l3={l3} r1={r1}"),
+    ]
+
+
 CASES = {
     "extract": case_extract, "full": case_full, "missing": case_missing,
     "numdrop": case_number_drop, "text": case_text, "empty": case_empty,
+    "twocol": case_twocol,
 }
 
 

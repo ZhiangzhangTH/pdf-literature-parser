@@ -74,11 +74,34 @@ def _is_heading(line: str) -> bool:
                 r"results|discussion|conclusion|conclusions|references|acknowledg|"
                 r"appendix)\b", line, re.I):
         return True
-    return len(line) <= 60 and not line.endswith((".", ",", ";", ":"))
+    return False
+
+
+def _ordered_blocks(page) -> list:
+    """Reading-ordered text blocks, column-aware.
+
+    Full-width blocks (title, authors, abstract) come first in y order, then the
+    left column top-to-bottom, then the right column.  A page without a real
+    column split falls back to plain top-to-bottom order, so a single-column
+    layout degrades gracefully.
+    """
+    raw = [b for b in page.get_text("blocks") if b[6] == 0 and (b[4] or "").strip()]
+    if not raw:
+        return []
+    mid = page.rect.width / 2.0
+    full = [b for b in raw if b[0] < mid - 10 and b[2] > mid + 10]
+    left = [b for b in raw if b[2] <= mid + 10]
+    right = [b for b in raw if b[0] >= mid - 10]
+    two_col = len(left) >= 2 and len(right) >= 2
+    if two_col:
+        return (sorted(full, key=lambda b: b[1]) +
+                sorted(left, key=lambda b: b[1]) +
+                sorted(right, key=lambda b: b[1]))
+    return sorted(raw, key=lambda b: b[1])
 
 
 def extract_segments(pdf: Path | str, pages: str | None = None) -> list[dict]:
-    """Return [{seg_id, page, para, src, section}]. Cross-page merges handled."""
+    """Return [{seg_id, page, para, src, section}]. Column + cross-page aware."""
     doc = fitz.open(str(pdf))
     page_range = None
     if pages:
@@ -89,9 +112,27 @@ def extract_segments(pdf: Path | str, pages: str | None = None) -> list[dict]:
     for pno in range(doc.page_count):
         if page_range and not (page_range[0] <= pno + 1 <= page_range[1]):
             continue
-        text = doc[pno].get_text("text")
-        for para in _paragraphs(text):
-            raw.append({"page": pno + 1, "src": para, "section": _guess_section(para)})
+        page = doc[pno]
+        ordered = _ordered_blocks(page)
+        paras: list[str] = []
+        cur: list[str] = []
+        prev_x0 = prev_y1 = None
+        for b in ordered:
+            text = re.sub(r"\s+", " ", b[4]).strip()
+            if not text:
+                continue
+            col_switch = prev_x0 is not None and abs(b[0] - prev_x0) > 0.25 * page.rect.width
+            gap = (b[1] - prev_y1) if prev_y1 is not None else 0
+            if cur and (col_switch or _is_heading(text) or gap > 18):
+                paras.append(" ".join(cur))
+                cur = []
+            cur.append(text)
+            prev_x0, prev_y1 = b[0], b[3]
+        if cur:
+            paras.append(" ".join(cur))
+        for para in paras:
+            if len(para) >= 20:
+                raw.append({"page": pno + 1, "src": para, "section": _guess_section(para)})
     doc.close()
 
     # merge a paragraph whose previous page's last paragraph lacks terminal punct
@@ -273,10 +314,13 @@ def compose(case: dict, work: Path, report: dict) -> dict:
         "runtime_seconds": _load(work / "runtime.json", {}).get("runtime_seconds"),
     }
 
-    # contract: expose fields the case asks for, routed by name
+    # contract: expose fields the case asks for, routed by name; never overwrite
+    # reserved keys (case_id, status, sources, uncertainties, ...)
     oc = case.get("output_contract")
     if isinstance(oc, dict):
         for name in oc:
+            if name in result:
+                continue
             key = norm(name)
             if re.search(r"translat|译文|翻译", key):
                 result[name] = translations
