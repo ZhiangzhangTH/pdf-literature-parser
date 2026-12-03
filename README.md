@@ -58,5 +58,6 @@ python pdf-literature-parser/scripts/verify.py --pdf paper.pdf --document out/pa
 - `pdf-literature-parser/` — 阅读01｜文献文档解析（PDF 结构化解析、证据锚点、契约路由）
 - `literature-translator/` — 阅读03｜文献翻译（术语表驱动双语段落对照 + 译文自检）
 - `nanopublication/` — 阅读14｜Nanopublication（断言拆解 + 证据绑定 + 来源追溯 + TriG 导出）
+- `knowledge-graph/` — 阅读15｜文献知识图谱构建（实体+关系抽取 + 证据绑定 + 图导出）
 
 平台技能导入入口按 `.claude/skills/*/SKILL.md` 查找，两件作品在 `.claude/skills/` 下均有镜像。
