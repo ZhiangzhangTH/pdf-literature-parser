@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Deterministic half of the literature-translator skill.
+
+The LLM produces the translations; this module owns everything the LLM should
+not be trusted with: paragraph segmentation with page anchors, candidate term
+extraction, the bilingual alignment template, and the post-translation checks
+(segment completeness, number/unit/formula/citation preservation, term
+consistency).  The honest status lives in the emitted JSON, never in exit codes
+that the harness may discard.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+try:
+    import pymupdf as fitz
+except Exception:  # pragma: no cover - fallback for older pinned images
+    import fitz  # type: ignore
+
+STOP = {
+    "the", "and", "for", "with", "this", "that", "from", "are", "were", "was",
+    "have", "has", "been", "not", "but", "its", "can", "may", "will", "which",
+    "these", "those", "their", "there", "than", "then", "also", "into", "over",
+    "under", "between", "through", "during", "such", "each", "more", "most",
+}
+
+NUMBER_RE = re.compile(r"-?\d+(?:[.,]\d+)*(?:[eE][+-]?\d+)?")
+FORMULA_RE = re.compile(r"Eq\.?\s*\(?\d+(?:\.\d+)?\)?")
+CITATION_RE = re.compile(r"\[\d+(?:\s*[,;–-]\s*\d+)*\]")
+FIGTAB_RE = re.compile(r"(?:Fig(?:ure)?\.?|Table)\s*\d+[a-z]?")
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _paragraphs(page_text: str) -> list[str]:
+    """Split one page's text into paragraphs on blank lines or heading starts."""
+    lines = [re.sub(r"[ \t]+", " ", l).strip() for l in page_text.split("\n")]
+    out: list[str] = []
+    cur: list[str] = []
+
+    def flush() -> None:
+        p = " ".join(cur).strip()
+        if len(p) >= 20:  # drop stray page headers/footers
+            out.append(p)
+        cur.clear()
+
+    for l in lines:
+        if not l:
+            flush()
+        elif _is_heading(l) and cur:
+            flush()
+            cur.append(l)
+        else:
+            cur.append(l)
+    flush()
+    return out
+
+
+def _is_heading(line: str) -> bool:
+    """A line that starts a new section/paragraph in typical papers."""
+    if re.match(r"^\d+(\.\d+)*\.?\s+\S", line):
+        return True
+    if re.match(r"^(abstract|introduction|method|methodology|experiment|experiments|"
+                r"results|discussion|conclusion|conclusions|references|acknowledg|"
+                r"appendix)\b", line, re.I):
+        return True
+    return len(line) <= 60 and not line.endswith((".", ",", ";", ":"))
+
+
+def extract_segments(pdf: Path | str, pages: str | None = None) -> list[dict]:
+    """Return [{seg_id, page, para, src, section}]. Cross-page merges handled."""
+    doc = fitz.open(str(pdf))
+    page_range = None
+    if pages:
+        m = re.match(r"(\d+)-(\d+)", pages)
+        if m:
+            page_range = (int(m.group(1)), int(m.group(2)))
+    raw: list[dict] = []
+    for pno in range(doc.page_count):
+        if page_range and not (page_range[0] <= pno + 1 <= page_range[1]):
+            continue
+        text = doc[pno].get_text("text")
+        for para in _paragraphs(text):
+            raw.append({"page": pno + 1, "src": para, "section": _guess_section(para)})
+    doc.close()
+
+    # merge a paragraph whose previous page's last paragraph lacks terminal punct
+    merged: list[dict] = []
+    for item in raw:
+        if merged and not _ends_terminated(merged[-1]["src"]):
+            merged[-1]["src"] += " " + item["src"]
+            merged[-1]["section"] = merged[-1]["section"] or item["section"]
+        else:
+            merged.append(item)
+    segments = []
+    for i, m in enumerate(merged, 1):
+        segments.append({"seg_id": f"p{m['page']}-s{i:03d}", "page": m["page"],
+                         "para": i, "src": m["src"], "section": m["section"]})
+    return segments
+
+
+def _guess_section(text: str) -> str:
+    head = text[:80].strip()
+    if re.match(r"^(abstract|1\.?|i\.?|introduction|introduction)\b", head, re.I):
+        return "front"
+    if re.match(r"^(conclusion|discussion|acknowledg|reference|bibliograph)", head, re.I):
+        return "back"
+    if re.match(r"^(\d+(\.\d+)*\.?|[A-Z][A-Za-z &-]{2,60})$", head):
+        return "heading"
+    return "body"
+
+
+def _ends_terminated(s: str) -> bool:
+    return bool(re.search(r"[.!?:;]\s*$", s.strip()))
+
+
+def _words(s: str) -> list[str]:
+    return re.findall(r"[A-Za-z][A-Za-z-]{2,}", s)
+
+
+def extract_terms(segments: list[dict], top: int = 60) -> list[dict]:
+    """Candidate domain terms: capitalized multiword phrases or repeated tokens."""
+    counts: dict[str, int] = {}
+    first_occ: dict[str, list[str]] = {}
+    for seg in segments:
+        words = _words(seg["src"])
+        for i, w in enumerate(words):
+            wl = w.lower()
+            if wl in STOP or len(w) < 4:
+                continue
+            # multiword capitalized phrase
+            if w[0].isupper() and i + 1 < len(words):
+                nxt = words[i + 1]
+                if nxt and nxt[0].isupper() and nxt.lower() not in STOP:
+                    phrase = f"{w} {nxt}"
+                    counts[phrase] = counts.get(phrase, 0) + 1
+                    first_occ.setdefault(phrase, []).append(seg["seg_id"])
+            counts[wl] = counts.get(wl, 0) + 1
+            first_occ.setdefault(wl, []).append(seg["seg_id"])
+
+    terms = []
+    seen = set()
+    for term, c in sorted(counts.items(), key=lambda x: -x[1]):
+        if term in seen or c < 2:
+            continue
+        seen.add(term)
+        if len(terms) >= top:
+            break
+        terms.append({
+            "term": term,
+            "suggestion": "",
+            "status": "pending",
+            "count": c,
+            "occurrences": sorted(set(first_occ[term]))[:8],
+        })
+    return terms
+
+
+def build_template(segments: list[dict], glossary: list[dict]) -> list[dict]:
+    glos = {t["term"].lower(): t["term"] for t in glossary}
+    out = []
+    for seg in segments:
+        hits = []
+        for w in _words(seg["src"]):
+            if w.lower() in glos:
+                hits.append(glos[w.lower()])
+        out.append({"seg_id": seg["seg_id"], "page": seg["page"], "para": seg["para"],
+                    "src": seg["src"], "section": seg["section"],
+                    "tgt": "", "term_hits": sorted(set(hits))})
+    return out
+
+
+def verify(work: Path) -> dict:
+    """Structural checks. Returns a report; does not raise."""
+    segs = _load(work / "segments.json")
+    tpl = _load(work / "template.json") or _load(work / "translation.json")
+    glos = _load(work / "glossary.json") or []
+    translations = _load(work / "translation.json") or {}
+
+    # filled translations take precedence over the empty template
+    tgt_map = {}
+    if isinstance(translations, dict) and translations.get("segments"):
+        tgt_map = {s["seg_id"]: s.get("tgt", "") for s in translations["segments"]}
+    elif isinstance(translations, list):
+        tgt_map = {s["seg_id"]: s.get("tgt", "") for s in translations}
+    elif isinstance(tpl, list):
+        tgt_map = {s["seg_id"]: s.get("tgt", "") for s in tpl}
+
+    report = {"complete": True, "issues": [], "stats": {}}
+    missing, empty, dup = [], [], []
+    seen = set()
+    for seg in segs:
+        sid = seg["seg_id"]
+        if sid in seen:
+            dup.append(sid)
+        seen.add(sid)
+        tgt = tgt_map.get(sid, "").strip()
+        if sid not in tgt_map:
+            missing.append(sid)
+        elif not tgt:
+            empty.append(sid)
+    report["stats"]["segments"] = len(segs)
+    report["stats"]["translated"] = len(tgt_map)
+    if missing:
+        report["issues"].append(f"{len(missing)} segments missing from translation")
+        report["complete"] = False
+    if empty:
+        report["issues"].append(f"{len(empty)} segments have empty translation")
+        report["complete"] = False
+    if dup:
+        report["issues"].append(f"duplicate seg_id: {dup[:5]}")
+
+    # number / formula / citation preservation
+    num_lost = 0
+    for seg in segs:
+        tgt = tgt_map.get(seg["seg_id"], "")
+        src_nums = NUMBER_RE.findall(seg["src"])
+        tgt_nums = set(NUMBER_RE.findall(tgt))
+        lost = [n for n in src_nums if n not in tgt_nums]
+        num_lost += len(lost)
+        for rx, label in ((FORMULA_RE, "formula"), (CITATION_RE, "citation"), (FIGTAB_RE, "fig/table")):
+            for m in rx.findall(seg["src"]):
+                if norm(m) not in norm(tgt):
+                    report["issues"].append(f"{seg['seg_id']} {label} '{m}' not preserved")
+    report["stats"]["numbers_lost"] = num_lost
+    if num_lost:
+        report["issues"].append(f"{num_lost} numeric token(s) not preserved")
+
+    # term consistency: locked terms must carry a suggestion; pending go to checklist
+    locked = [t for t in glos if t.get("status") == "locked"]
+    pending = [t["term"] for t in glos if t.get("status") == "pending"]
+    report["stats"]["terms"] = len(glos)
+    report["stats"]["locked_terms"] = len(locked)
+    report["checklist"] = pending[:20] if pending else []
+    if not locked and glos:
+        report["checklist"].insert(0, f"{len(glos)} candidate terms await human confirmation (none locked yet)")
+    return report
+
+
+def compose(case: dict, work: Path, report: dict) -> dict:
+    segs = _load(work / "segments.json") or []
+    tpl = _load(work / "template.json") or []
+    glos = _load(work / "glossary.json") or []
+    tgt_map = {s["seg_id"]: s.get("tgt", "") for s in tpl}
+    translations = [{"seg_id": s["seg_id"], "page": s["page"], "para": s["para"],
+                     "src": s["src"], "tgt": tgt_map.get(s["seg_id"], ""),
+                     "term_hits": s.get("term_hits", [])} for s in tpl]
+
+    status = "success" if (report["complete"] and not report["issues"]) else "partial"
+    if not segs:
+        status = "failed"
+
+    result = {
+        "case_id": case.get("case_id") or case.get("id") or "unknown",
+        "status": status,
+        "task": case.get("task") or "bilingual translation",
+        "translation": translations,
+        "glossary": glos,
+        "checklist": report.get("checklist", []),
+        "sources": [{"seg_id": s["seg_id"], "page": s["page"], "para": s["para"]} for s in segs],
+        "uncertainties": report["issues"],
+        "quality": report["stats"],
+        "runtime_seconds": _load(work / "runtime.json", {}).get("runtime_seconds"),
+    }
+
+    # contract: expose fields the case asks for, routed by name
+    oc = case.get("output_contract")
+    if isinstance(oc, dict):
+        for name in oc:
+            key = norm(name)
+            if re.search(r"translat|译文|翻译", key):
+                result[name] = translations
+            elif re.search(r"glossary|术语|词典|词表", key):
+                result[name] = glos
+            elif re.search(r"checklist|确认|待核", key):
+                result[name] = report.get("checklist", [])
+            elif re.search(r"quality|report|核验|自检", key):
+                result[name] = report["stats"]
+            else:
+                result[name] = translations
+    return result
+
+
+def _load(path: Path, default=None):
+    if not path or not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return default
+
+
+def _save(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def extract_terms_cli(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--input", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--pages", default=None)
+    a = ap.parse_args(argv)
+    segs = extract_segments(a.input, a.pages)
+    terms = extract_terms(segs)
+    _save(Path(a.out), terms)
+    print(f"terms={len(terms)} segments={len(segs)}")
+    return 0
+
+
+def verify_cli(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--work", required=True)
+    a = ap.parse_args(argv)
+    report = verify(Path(a.work))
+    print(json.dumps(report, ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "extract-terms":
+        raise SystemExit(extract_terms_cli(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "verify":
+        raise SystemExit(verify_cli(sys.argv[2:]))
+    print("use: pipeline.py extract-terms | verify")

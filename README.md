@@ -50,3 +50,12 @@ python pdf-literature-parser/scripts/verify.py --pdf paper.pdf --document out/pa
 代码与文档以 MIT 许可发布；合成案例与真值同样可自由复用。
 
 > 平台技能导入：仓库另含 `.claude/skills/pdf-literature-parser/`，与 `pdf-literature-parser/` 内容一致，供 Playground 的技能导入入口使用（该入口按 `.claude/skills/*/SKILL.md` 查找）。
+
+## 作品清单
+
+本仓库收录两件 Product Arena 作品，均含 SKILL.md、脚本、负例测试与 GITHUB_URL.txt：
+
+- `pdf-literature-parser/` — 阅读01｜文献文档解析（PDF 结构化解析、证据锚点、契约路由）
+- `literature-translator/` — 阅读03｜文献翻译（术语表驱动双语段落对照 + 译文自检）
+
+平台技能导入入口按 `.claude/skills/*/SKILL.md` 查找，两件作品在 `.claude/skills/` 下均有镜像。

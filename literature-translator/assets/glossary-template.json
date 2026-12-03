@@ -1,0 +1,8 @@
+{
+  "term": "example term",
+  "suggestion": "",
+  "status": "pending",
+  "count": 3,
+  "occurrences": ["p2-s007", "p5-s012"],
+  "_note": "status: pending=待确认, locked=已锁定全篇统一译名。这是格式模板，不含任何案例答案。"
+}

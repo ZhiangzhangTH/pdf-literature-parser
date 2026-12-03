@@ -1,2 +1,1 @@
 https://github.com/ZhiangzhangTH/pdf-literature-parser
-pdf-literature-parser
