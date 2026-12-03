@@ -360,15 +360,59 @@ def compose(case: dict, work: Path, report: dict) -> dict:
     if report["issues"]:
         status = "partial" if report["verified"] > 0 else "failed"
 
+    evidence_bindings = [{
+        "id": f"b{i:03d}", "assertion_id": a.get("id"),
+        "source_id": (a.get("evidence") or {}).get("seg_id", ""),
+        "quote": (a.get("evidence") or {}).get("quote", ""),
+        "position": {"source_id": (a.get("evidence") or {}).get("seg_id", ""),
+                     "page": (a.get("evidence") or {}).get("page"),
+                     "para": (a.get("evidence") or {}).get("para")},
+        "evidence_type": a.get("basis", "direct"),
+        "relation": "supports",
+        "minimality_rationale": "minimal quote bound to its source segment",
+    } for i, a in enumerate(assertions, 1)]
+
+    prov = meta if isinstance(meta, dict) else {}
+    provenance = {
+        "paper_title": prov.get("paper_title", ""),
+        "authors": prov.get("authors", []),
+        "year": prov.get("year"),
+        "doi": prov.get("doi", ""),
+        "source": prov.get("source", ""),
+        "version": prov.get("version", ""),
+        "assertion_count": report["count"],
+    }
+
+    quality_checks = [
+        {"check": "assertion ids unique", "passed": len({a.get('id') for a in assertions}) == len(assertions)},
+        {"check": "required fields present", "passed": not any(
+            f for a in assertions for f in REQUIRED_ASSERTION_FIELDS if not str(a.get(f, "")).strip())},
+        {"check": "relation in controlled vocabulary", "passed": all(
+            str(a.get("relation", "")).lower() in RELATIONS for a in assertions)},
+        {"check": "evidence quote matches material", "passed": report["unresolved"] == 0},
+        {"check": "provenance complete", "passed": not report["issues"]},
+    ] + [{"check": c, "passed": None, "note": "advisory"} for c in report["checklist"]]
+
+    machine_readable_export = {
+        "format": "TriG", "file": "/app/output/nanopubs.trig",
+        "triples": [{"s": a.get("subject"), "p": a.get("relation"), "o": a.get("object"),
+                     "assertion_id": a.get("id")}
+                    for a in assertions if a.get("subject") and a.get("relation")],
+        "namespace": "urn:nanopub:<sha1>:<n>",
+        "note": "generated deterministically from assertions",
+    }
+
     result = {
         "case_id": case.get("case_id", "unknown"),
         "status": status,
+        "task": case.get("task", ""),
+        # 题面契约字段
         "assertions": assertions,
-        "triples": [
-            {"s": a.get("subject"), "p": a.get("relation"), "o": a.get("object"),
-             "assertion_id": a.get("id")}
-            for a in assertions if a.get("subject") and a.get("relation")
-        ],
+        "evidence_bindings": evidence_bindings,
+        "provenance": provenance,
+        "quality_checks": quality_checks,
+        "machine_readable_export": machine_readable_export,
+        # 通用字段
         "counts": {
             "assertions": report["count"],
             "verified": report["verified"],
@@ -380,30 +424,25 @@ def compose(case: dict, work: Path, report: dict) -> dict:
             for s in segs
         ],
         "uncertainty": list(dict.fromkeys(report["issues"] + report["checklist"])),
-        "quality": {
-            "relation_vocabulary": sorted(RELATIONS),
-            "checks_passed": not report["issues"],
-            "checklist": report["checklist"],
-        },
-        "export": {"format": "TriG", "file": "/app/output/nanopubs.trig",
-                   "note": "generated deterministically from assertions"},
+        "missing_information": report["issues"],
     }
 
-    # contract: expose any requested field by keyword, never overwriting reserved keys
+    # 其余契约字段显式路由
     oc = case.get("output_contract")
     if isinstance(oc, dict):
         for name in oc:
             if name in result:
                 continue
-            key = name.lower()
-            if "nano" in key or "assert" in key:
+            if name == "assertions":
                 result[name] = assertions
-            elif "triple" in key or "graph" in key or "relation" in key:
-                result[name] = result["triples"]
-            elif "source" in key or "evidence" in key or "provenance" in key:
-                result[name] = result["sources"]
-            elif "quality" in key or "check" in key:
-                result[name] = result["quality"]
+            elif name == "evidence_bindings":
+                result[name] = evidence_bindings
+            elif name == "provenance":
+                result[name] = provenance
+            elif name == "quality_checks":
+                result[name] = quality_checks
+            elif name == "machine_readable_export":
+                result[name] = machine_readable_export
             else:
                 result[name] = assertions
     return result

@@ -59,5 +59,8 @@ python pdf-literature-parser/scripts/verify.py --pdf paper.pdf --document out/pa
 - `literature-translator/` — 阅读03｜文献翻译（术语表驱动双语段落对照 + 译文自检）
 - `nanopublication/` — 阅读14｜Nanopublication（断言拆解 + 证据绑定 + 来源追溯 + TriG 导出）
 - `knowledge-graph/` — 阅读15｜文献知识图谱构建（实体+关系抽取 + 证据绑定 + 图导出）
+- `knowledge-graph/` — 阅读15｜文献知识图谱构建（实体+关系抽取 + 证据绑定 + 图导出）
+- `intro-writing/` — 写作08｜引言与相关工作写作（背景/相关工作/缺口/贡献/引用锚点）
+- `method-writing/` — 写作09｜方法与实验章节写作（方法/参数/结果/统计/可复现）
 
 平台技能导入入口按 `.claude/skills/*/SKILL.md` 查找，两件作品在 `.claude/skills/` 下均有镜像。

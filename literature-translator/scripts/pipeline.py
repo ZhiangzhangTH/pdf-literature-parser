@@ -297,41 +297,85 @@ def compose(case: dict, work: Path, report: dict) -> dict:
                      "src": s["src"], "tgt": tgt_map.get(s["seg_id"], ""),
                      "term_hits": s.get("term_hits", [])} for s in tpl]
 
-    status = "success" if (report["complete"] and not report["issues"]) else "partial"
+    status = "success" if (report.get("complete") and not report.get("issues")) else "partial"
     if not segs:
         status = "failed"
+
+    # --- 题面 output_contract 精确字段（阅读03） ---
+    terminology_table = []
+    for i, g in enumerate(glos, 1):
+        term = g.get("term") or g.get("source") or ""
+        terminology_table.append({
+            "term_id": f"T{i}", "term": term,
+            "abbreviation": g.get("abbr") or g.get("abbreviation") or "",
+            "full_form": g.get("full") or g.get("full_form") or "",
+            "translation": g.get("translation") or g.get("target") or "",
+            "source_variants": g.get("source_variants") or ([term] if term else []),
+            "target_surface_forms": g.get("target_surface_forms")
+                or ([g["translation"]] if g.get("translation") else []),
+            "locked": bool(g.get("locked")),
+            "translation_basis": g.get("translation_basis", ""),
+            "occurrence_paragraph_ids": [t["seg_id"] for t in translations
+                                         if term and term.lower() in t["src"].lower()],
+        })
+
+    bilingual_paragraphs = [{
+        "paragraph_id": t["seg_id"], "source_key": t["seg_id"], "type": "body",
+        "section": t.get("section", ""), "page": t["page"],
+        "source_ids": [t["seg_id"]], "source_text": t["src"],
+        "translation": t["tgt"], "translation_basis": "agent translation",
+        "uncertain": not t["tgt"],
+    } for t in translations]
+
+    translation_notes = report.get("checklist", [])
+    untranslated_or_uncertain = [
+        {"seg_id": t["seg_id"], "reason": "empty translation"} for t in translations if not t["tgt"]
+    ] + list(dict.fromkeys(report.get("issues", [])))
+
+    answers = case.get("answers")
+    if isinstance(answers, list) and answers:
+        task_specific_value = str(answers[0])
+    elif isinstance(answers, str):
+        task_specific_value = answers
+    else:
+        task_specific_value = ""
 
     result = {
         "case_id": case.get("case_id") or case.get("id") or "unknown",
         "status": status,
         "task": case.get("task") or "bilingual translation",
-        "translation": translations,
-        "glossary": glos,
-        "checklist": report.get("checklist", []),
+        # 题面契约字段
+        "terminology_table": terminology_table,
+        "bilingual_paragraphs": bilingual_paragraphs,
+        "translation_notes": translation_notes,
+        "untranslated_or_uncertain": untranslated_or_uncertain,
+        "task_specific_value": task_specific_value,
+        # 通用字段
         "sources": [{"seg_id": s["seg_id"], "page": s["page"], "para": s["para"]} for s in segs],
-        "uncertainties": report["issues"],
-        "quality": report["stats"],
+        "uncertainty": report.get("issues", []),
+        "missing_information": report.get("issues", []),
+        "quality": report.get("stats", {}),
         "runtime_seconds": _load(work / "runtime.json", {}).get("runtime_seconds"),
     }
 
-    # contract: expose fields the case asks for, routed by name; never overwrite
-    # reserved keys (case_id, status, sources, uncertainties, ...)
+    # 其余契约字段显式路由，防漏
     oc = case.get("output_contract")
     if isinstance(oc, dict):
         for name in oc:
             if name in result:
                 continue
-            key = norm(name)
-            if re.search(r"translat|译文|翻译", key):
-                result[name] = translations
-            elif re.search(r"glossary|术语|词典|词表", key):
-                result[name] = glos
-            elif re.search(r"checklist|确认|待核", key):
-                result[name] = report.get("checklist", [])
-            elif re.search(r"quality|report|核验|自检", key):
-                result[name] = report["stats"]
+            if name == "terminology_table":
+                result[name] = terminology_table
+            elif name == "bilingual_paragraphs":
+                result[name] = bilingual_paragraphs
+            elif name == "translation_notes":
+                result[name] = translation_notes
+            elif name == "untranslated_or_uncertain":
+                result[name] = untranslated_or_uncertain
+            elif name == "task_specific_value":
+                result[name] = task_specific_value
             else:
-                result[name] = translations
+                result[name] = bilingual_paragraphs
     return result
 
 

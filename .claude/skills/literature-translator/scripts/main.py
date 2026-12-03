@@ -82,9 +82,11 @@ def load_material_segments(material) -> tuple[list[dict], list[str]]:
 
 def partial_result(out: Path, case_id: str) -> None:
     payload = {
-        "case_id": case_id, "status": "partial", "task": "", "translation": [],
-        "glossary": [], "checklist": [], "sources": [],
-        "uncertainties": ["extraction in progress; this file will be replaced"],
+        "case_id": case_id, "status": "partial", "task": "",
+        "terminology_table": [], "bilingual_paragraphs": [],
+        "translation_notes": [], "untranslated_or_uncertain": [], "task_specific_value": "",
+        "sources": [],
+        "uncertainty": ["extraction in progress; this file will be replaced"],
         "runtime_seconds": 0.0,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -153,12 +155,17 @@ def main(argv=None) -> int:
     result = {
         "case_id": case_id, "status": "partial",
         "task": case.get("task") or "bilingual translation",
-        "translation": [{"seg_id": s["seg_id"], "page": s["page"], "para": s["para"],
-                         "src": s["src"], "tgt": "", "section": s["section"],
-                         "term_hits": s["term_hits"]} for s in tpl],
-        "glossary": terms, "checklist": [t["term"] for t in terms],
+        "terminology_table": [{"term_id": f"T{i+1}", "term": t.get("term") or t.get("source") or "",
+                               "translation": t.get("translation") or "", "locked": bool(t.get("locked"))}
+                              for i, t in enumerate(terms)],
+        "bilingual_paragraphs": [{"paragraph_id": s["seg_id"], "source_text": s["src"],
+                                  "translation": "", "page": s["page"], "para": s["para"],
+                                  "section": s["section"], "uncertain": True} for s in tpl],
+        "translation_notes": [t.get("term") for t in terms],
+        "untranslated_or_uncertain": [],
+        "task_specific_value": "",
         "sources": [{"seg_id": s["seg_id"], "page": s["page"], "para": s["para"]} for s in segments],
-        "uncertainties": notes,
+        "uncertainty": notes,
         "quality": {"segments": len(segments), "terms": len(terms)},
         "runtime_seconds": round(time.time() - t0, 2),
     }

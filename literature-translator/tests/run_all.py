@@ -52,7 +52,9 @@ def setup(tmp: Path, name: str, pdf: bool = True) -> tuple[Path, Path]:
     if pdf:
         make_pdf(inp / "paper.pdf")
     (inp / "case.json").write_text(json.dumps({"case_id": name, "task": "translate to Chinese",
-        "output_contract": {"translation": "list", "glossary": "list", "checklist": "list"}}), encoding="utf-8")
+        "output_contract": {"terminology_table": "list", "bilingual_paragraphs": "list",
+                            "translation_notes": "list", "untranslated_or_uncertain": "list",
+                            "task_specific_value": "string"}}), encoding="utf-8")
     out = tmp / (name + "_out")
     return inp, out
 
@@ -62,9 +64,9 @@ def case_extract(tmp: Path) -> list:
     r = run(inp, out)
     return [
         ("extract: partial status", r.get("status") == "partial", f"status={r.get('status')}"),
-        ("extract: segments found", len(r.get("translation", [])) >= 3, f"segs={len(r.get('translation', []))}"),
-        ("extract: glossary non-empty", len(r.get("glossary", [])) >= 1, f"gloss={len(r.get('glossary', []))}"),
-        ("extract: contract fields present", all(k in r for k in ("translation", "glossary", "checklist")), ""),
+        ("extract: segments found", len(r.get("bilingual_paragraphs", [])) >= 3, f"segs={len(r.get('bilingual_paragraphs', []))}"),
+        ("extract: glossary non-empty", len(r.get("terminology_table", [])) >= 1, f"gloss={len(r.get('terminology_table', []))}"),
+        ("extract: contract fields present", all(k in r for k in ("terminology_table", "bilingual_paragraphs", "translation_notes", "untranslated_or_uncertain", "task_specific_value")), ""),
     ]
 
 
@@ -78,7 +80,7 @@ def case_full(tmp: Path) -> list:
     r = run(inp, out, finalize=True)
     return [
         ("full: success status", r.get("status") == "success", f"status={r.get('status')}"),
-        ("full: all segments translated", len(r.get("translation", [])) == len(segs), ""),
+        ("full: all segments translated", len(r.get("bilingual_paragraphs", [])) == len(segs), ""),
     ]
 
 
@@ -123,7 +125,7 @@ def case_text(tmp: Path) -> list:
     out = tmp / "text_out"
     r = run(inp, out)
     return [
-        ("text material: segments found", len(r.get("translation", [])) >= 3, f"segs={len(r.get('translation', []))}"),
+        ("text material: segments found", len(r.get("bilingual_paragraphs", [])) >= 3, f"segs={len(r.get('bilingual_paragraphs', []))}"),
         ("text material: partial status", r.get("status") == "partial", ""),
     ]
 
@@ -165,12 +167,12 @@ def case_twocol(tmp: Path) -> list:
     (inp / "case.json").write_text(json.dumps({"case_id": "twocol", "task": "translate"}), encoding="utf-8")
     out = tmp / "twocol_out"
     r = run(inp, out)
-    srcs = " | ".join(s["src"] for s in r.get("translation", []))
+    srcs = " | ".join(s.get("source_text", "") for s in r.get("bilingual_paragraphs", []))
     l1 = srcs.find("Left column paragraph one")
     l3 = srcs.find("Left column paragraph three")
     r1 = srcs.find("Right column paragraph one")
     return [
-        ("twocol: segments found", len(r.get("translation", [])) >= 3, f"segs={len(r.get('translation', []))}"),
+        ("twocol: segments found", len(r.get("bilingual_paragraphs", [])) >= 3, f"segs={len(r.get('bilingual_paragraphs', []))}"),
         ("twocol: left precedes right", -1 < l1 < r1, f"l1={l1} r1={r1}"),
         ("twocol: no interleaving (left column complete first)", -1 < l3 < r1, f"l3={l3} r1={r1}"),
     ]

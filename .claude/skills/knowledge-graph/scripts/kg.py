@@ -332,30 +332,67 @@ def compose(case: dict, work: Path, report: dict) -> dict:
     if report["issues"]:
         status = "partial" if (entities or relations) else "failed"
 
+    source_bindings = []
+    for e in entities:
+        ev = e.get("evidence") or {}
+        source_bindings.append({
+            "target_type": "entity", "target_id": e.get("id"),
+            "source_id": ev.get("seg_id", ""), "quote": ev.get("quote", ""),
+            "page": ev.get("page"), "para": ev.get("para"),
+        })
+    for r in relations:
+        ev = r.get("evidence") or {}
+        source_bindings.append({
+            "target_type": "relation", "target_id": r.get("id"),
+            "source_id": ev.get("seg_id", ""), "quote": ev.get("quote", ""),
+            "page": ev.get("page"), "para": ev.get("para"),
+        })
+
+    # 题面 questions → queries；无问题时退化为图查询
+    questions = case.get("questions") or case.get("queries") or []
+    queries = []
+    for i, q in enumerate(questions, 1):
+        if isinstance(q, str):
+            queries.append({"id": f"q{i:02d}", "question": q, "answer": "",
+                            "status": "pending", "note": "answer from graph, not fabricated"})
+        elif isinstance(q, dict):
+            queries.append({"id": f"q{i:02d}", "question": str(q.get("question", q)),
+                            "answer": "", "status": "pending"})
+
+    merge_conflict_records = [{
+        "record": c, "status": "advisory",
+    } for c in report.get("checklist", []) if "merge" in str(c).lower() or "share name" in str(c).lower()]
+
+    graph_export = {
+        "format": "JSON graph + CSV",
+        "files": ["/app/output/graph.json", "/app/output/graph.csv"],
+        "nodes": graph["nodes"], "edges": graph["edges"],
+        "n_nodes": graph["n_nodes"], "n_edges": graph["n_edges"],
+    }
+
     result = {
         "case_id": case.get("case_id", "unknown"),
         "status": status,
+        "task": case.get("task", ""),
+        # 题面契约字段
         "entities": entities,
         "relations": relations,
+        "source_bindings": source_bindings,
+        "queries": queries,
+        "merge_conflict_records": merge_conflict_records,
+        "graph_export": graph_export,
+        # 通用字段
         "triples": [
             {"s": r.get("head"), "p": r.get("relation"), "o": r.get("tail"),
              "relation_id": r.get("id")}
             for r in relations
         ],
-        "graph": graph,
         "counts": {"entities": len(entities), "relations": len(relations),
                    "nodes": graph["n_nodes"], "edges": graph["n_edges"]},
         "sources": [{"seg_id": s["seg_id"], "page": s["page"], "para": s["para"],
                      "quote": s["src"][:160]} for s in segs],
         "uncertainty": list(dict.fromkeys(report["issues"] + report["checklist"])),
-        "quality": {
-            "entity_vocabulary": sorted(ENTITY_TYPES),
-            "relation_vocabulary": sorted(RELATIONS),
-            "checks_passed": not report["issues"],
-            "checklist": report["checklist"],
-        },
-        "export": {"format": "JSON graph + CSV",
-                   "files": ["/app/output/graph.json", "/app/output/graph.csv"]},
+        "missing_information": report["issues"],
     }
 
     oc = case.get("output_contract")
@@ -363,17 +400,18 @@ def compose(case: dict, work: Path, report: dict) -> dict:
         for name in oc:
             if name in result:
                 continue
-            key = name.lower()
-            if "entit" in key:
+            if name == "entities":
                 result[name] = entities
-            elif "relation" in key or "triple" in key:
-                result[name] = result["triples"]
-            elif "graph" in key or "edge" in key or "node" in key:
-                result[name] = graph
-            elif "source" in key or "evidence" in key:
-                result[name] = result["sources"]
-            elif "quality" in key or "check" in key:
-                result[name] = result["quality"]
+            elif name == "relations":
+                result[name] = relations
+            elif name == "source_bindings":
+                result[name] = source_bindings
+            elif name == "queries":
+                result[name] = queries
+            elif name == "merge_conflict_records":
+                result[name] = merge_conflict_records
+            elif name == "graph_export":
+                result[name] = graph_export
             else:
-                result[name] = graph
+                result[name] = graph_export
     return result

@@ -95,7 +95,7 @@ def case_full(tmp: Path) -> list:
     return [
         ("full: success status", r.get("status") == "success", f"status={r.get('status')}"),
         ("full: verified count", r["counts"]["verified"] == 2, f"v={r['counts']['verified']}"),
-        ("full: triples derived", len(r.get("triples", [])) == 2, ""),
+        ("full: triples derived", len(r.get("machine_readable_export", {}).get("triples", [])) == 2, ""),
         ("full: trig exported", (out / "nanopubs.trig").exists(), ""),
     ]
 
